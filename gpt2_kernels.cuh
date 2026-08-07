@@ -769,7 +769,7 @@ static float gpt2_forward(float *acts, const float *params, const int *inputs,
     if (C / NH != HS || C % NH != 0) {
         printf("config error: head size C/NH = %d, but the attention kernels are "
                "compiled for HS = %d\n", C / NH, HS);
-        exit(EXIT_FAILURE);
+        UNCERTAIN_ABORT("gpt2_forward: head size must equal HS");
     }
 
     k_encoder_forward<<<ceil_div((int)NBTC, BS), BS>>>(
