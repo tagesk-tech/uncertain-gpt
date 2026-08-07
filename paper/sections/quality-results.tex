@@ -6,16 +6,15 @@
 % retype, and do not stage.
 
 Folding is a claim about implementation, so it needs a gate a wrong fold would fail.
-Evaluation at $S = 32$ on validation and test is byte-identical before and after on
-all four arms, which is the weakest of the three checks run: evaluation draws with the
-unfused sample kernels, so a broken training path passes it. Running each fused kernel
-and the sequence it replaces on identical inputs leaves mean-field and Vadam
-bit-identical on every output and the low-rank arm within $1.00$ ULP on $A$ and its
-two moments, and rebuilding that check with multiply-add contraction disabled makes
-all three bit-identical, which puts the residual in contraction rather than in the
-arithmetic. And $100$ steps of normal-mode training against the pre-folding source
-reproduce every printed step line on all four arms, including both summary lines of
-the control.
+Evaluation at $S = 32$ on validation and test is byte-identical before and after on all
+four arms, and is the weakest of the three checks run: it draws with the unfused sample
+kernels, so a broken training path passes it. Running each fused kernel and the
+sequence it replaces on identical inputs leaves mean-field and Vadam bit-identical on
+every output and the low-rank arm within $1.00$ ULP on $A$ and its two moments, and
+rebuilding with multiply-add contraction disabled makes all three bit-identical, which
+puts the residual in contraction rather than in the arithmetic. And $100$ steps of
+normal-mode training against the pre-folding source reproduce every printed step line
+on all four arms, including both summary lines of the control.
 
 What the cost buys is read from the $100{,}000$-step checkpoints, on both splits with
 neither preferred. The ensemble has the best mixture NLPD and the worst ECE by close to
@@ -52,19 +51,18 @@ epistemic terms barely move on uniform-random token ids.
   \label{tab:ood}
 \end{table}
 
-A larger epistemic term is not a better posterior. Vadam's in-distribution
-epistemic is more than three times mean-field's (Table~\ref{tab:uncertainty}) while
-its separation ratio sits with the other variational arms, because its spread is the
-prior's. Its mean left initialisation and its loss fell like the others', but
-Equation~\ref{eq:vadam-sigma} weighs the data's contribution to the precision, $N
-s$, against $\lambda = 2500$: the per-token RMS gradient would have to reach
+A larger epistemic term is not a better posterior. Vadam's in-distribution epistemic
+is more than three times mean-field's (Table~\ref{tab:uncertainty}) while its
+separation ratio sits with the other variational arms, because its spread is the
+prior's: Equation~\ref{eq:vadam-sigma} weighs the data's contribution to the precision,
+$N s$, against $\lambda = 2500$, so the per-token RMS gradient would have to reach
 $\sqrt{\lambda / N} = 5.27 \times 10^{-3}$ where the median observed value is $2.71
 \times 10^{-5}$.\footnote{Read from the trained checkpoint by
 \texttt{dev/vadam\_posterior.py}, the one measurement here taken from a checkpoint
-rather than a logged run.} Noise that does not shrink as the mean fits is also why
-that arm fails the one-batch memorisation gate. The knob would be $\lambda$, and
-choosing it by anything other than the initialisation is a modelling decision this
-comparison does not make.
+rather than a logged run.} Noise that does not shrink as the mean fits is also why that
+arm fails the one-batch memorisation gate. The knob would be $\lambda$, and choosing it
+by anything other than the initialisation is a modelling decision this comparison does
+not make.
 
 Every uncertainty number above carries its $S$, because the estimator is Monte Carlo
 over $S$ draws and biased low until it converges

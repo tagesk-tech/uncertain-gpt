@@ -51,9 +51,9 @@ $1/B$ is the asymptote and not the curve.
 The fixed numerator is not a property of posteriors either: the control's own
 parameter-sized work falls from $17.7\%$ of its step to $0.5\%$ over the same sweep.
 What fails to amortise is state not proportional to the parameter count, which is why
-the low-rank arm still owns $11.65\%$ of a step at $B = 128$ at an exponent of
-$0.824$. All of this is per-step cost: a sweep over $B$ prices neither the ensemble's
-$E$ runs nor a variational arm's $S$ passes at evaluation.
+the low-rank arm still owns $11.65\%$ of a step at $B = 128$, at an exponent of $0.824$.
+And all of it is per-step cost, so a sweep over $B$ prices neither the ensemble's $E$
+runs nor a variational arm's $S$ passes at evaluation.
 
 \begin{table}[t]
   \centering
@@ -66,14 +66,14 @@ $E$ runs nor a variational arm's $S$ passes at evaluation.
 \subsection{The removable part is the redundant traffic}
 \label{sec:cost:fusion}
 
-Folding an arm's parameter-sized passes into one kernel buys time in proportion to
-the traffic it deletes, and nothing where there is none to delete. Mean-field drops
-$32$ touches to $15$ and its $O(P)$ time by $1.76\times$ at $B = 1$, falling to
-$1.65\times$ at $B = 128$; the low-rank arm drops $122$ units per layer to $58$ and
-gains $1.14$ to $1.16\times$; Vadam drops $11$ to $9$ and lands between $0.98$ and
-$1.04\times$ (Table~\ref{tab:fusion}). The control is unchanged code measured in
-both sweeps and comes out within $1\%$ of itself, so an effect inside that band is
-drift, which is where Vadam's sits.
+Folding an arm's parameter-sized passes into one kernel buys time in proportion to the
+traffic it deletes, and nothing where there is none to delete. Mean-field drops $32$
+touches to $15$ and its $O(P)$ time by $1.76\times$ at $B = 1$, falling to $1.65\times$
+at $B = 128$; the low-rank arm drops $122$ units per layer to $58$ and gains $1.14$ to
+$1.16\times$; Vadam drops $11$ to $9$ and lands between $0.98$ and $1.04\times$
+(Table~\ref{tab:fusion}). The control is unchanged code measured in both sweeps and
+comes out within $1\%$ of itself, so anything inside that band is drift, which is where
+Vadam's sits.
 
 That null is what Vadam's pass count predicts. Two touches of slack against a floor
 of $9$ is $1.22\times$ of traffic, and a fused kernel gives back bandwidth:

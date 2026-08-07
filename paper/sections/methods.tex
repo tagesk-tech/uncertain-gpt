@@ -16,9 +16,9 @@ and two moments each read and written.
 Each arm is counted twice below, as the passes the method needs and as the passes left
 after the redundant ones are folded into one kernel. One observation does most of that
 folding in all three Bayesian arms: a gradient accumulator for a variational parameter
-is write-only, zeroed and added to by two kernels and read once by AdamW, so it becomes
-a register, and the next step's draw folds in with it as a function of the parameters
-the update just wrote. The fold is gated as an implementation of the same arithmetic
+is write-only, so it never has to reach memory and becomes a register, and the next
+step's draw folds in with it as a function of the parameters the update just wrote. The
+fold is gated as an implementation of the same arithmetic
 (Section~\ref{sec:quality}).
 
 \paragraph{Bayes-by-Backprop.}
@@ -45,10 +45,9 @@ alone is free and the scale is read off the optimiser,
 \end{equation}
 with $\lambda = 1/\sigma_{\text{init}}^{2} = 2500$ the prior precision, the
 initialisation rather than a tuned value, and the square root absent from $\sigma$
-following that paper's footnote~2. Its update is Figure~1 of the same paper
-transcribed unchanged: one Adam step with the prior folded into the gradient and
-$\lambda/N$ in place of Adam's $\epsilon$. The state is therefore $\mu$ with Adam's
-own $m$ and $s$, at three launches and $11$ touches against a floor of $9$: two
+following that paper's footnote~2. Its update is Figure~1 of the same paper transcribed
+unchanged, one Adam step with the prior folded into the gradient, so the state is $\mu$
+with Adam's own $m$ and $s$: three launches and $11$ touches against a floor of $9$, two
 touches of slack and no accumulator to delete.
 
 \paragraph{Low-rank plus diagonal covariance.}

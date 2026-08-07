@@ -14,30 +14,29 @@ and reference implementation follow llm.c \citep{karpathy2024llmc} and nanoGPT
 \citep{karpathy2022nanogpt}. The corpus is text8 \citep{mahoney2011text8},
 character-level over $27$ symbols in the standard $90$M/$5$M/$5$M split, walked
 sequentially so every arm sees the same tokens in the same order, for $100{,}000$
-steps. One RTX 2060 Max-Q, \texttt{sm\_75},
-$6$\,GB, fp32 throughout, the four GEMMs per block through cuBLAS and every other
-kernel hand-written and checked against a single-threaded C reference. AdamW
-\citep{kingma2015adam,loshchilov2019adamw} everywhere at learning rate $10^{-4}$,
-$\beta = (0.9, 0.999)$, $\epsilon = 10^{-8}$, no weight decay, no schedule. Randomness
-is Philox 4x32-10 \citep{salmon2011parallel}, so a perturbation is a pure function of
-(seed, step, weight index), regenerated in the backward pass rather than stored.
+steps. One RTX 2060 Max-Q, \texttt{sm\_75}, $6$\,GB, fp32 throughout, the four GEMMs
+per block through cuBLAS and every other kernel checked against a single-threaded C
+reference. AdamW \citep{kingma2015adam,loshchilov2019adamw} everywhere at learning rate
+$10^{-4}$, $\beta = (0.9, 0.999)$, $\epsilon = 10^{-8}$, no weight decay, no schedule,
+and Philox 4x32-10 \citep{salmon2011parallel} for randomness, so a perturbation is a
+pure function of (seed, step, weight index) and is regenerated in the backward pass
+rather than stored.
 
 \paragraph{Timing a region.}
 Step times come from the real training step with CUDA event marks at region
-boundaries, one region per kernel group, rather than from a copy of it that can
-drift, and a region's name records whether its cost is $O(P)$ and Bayesian, $O(P)$
-and paid by a deterministic trainer too, or $O(B \cdot T)$. Warm-up is discarded,
-$30$ steps at $B \leq 8$ falling to $10$ at $B = 256$, and the statistic is a median
-over the $40$ to $270$ retained steps with $p25$ and $p75$ beside it, so a bimodal
-sample from a throttling card stays visible instead of smearing into a mean.
-Temperature and SM clock are probed every $20$ steps and printed with each
-measurement, the binary aborts above $89$\,\textdegree C, and the driver idles
-between points until the card is under $72$\,\textdegree C. A point with less than
-$384$\,MB of VRAM headroom is reported out of range rather than measured
-(Section~\ref{sec:limitations}). The sweep runs $B = 1$ to $256$ at $T = 64$ held.
-Touch counts are cross-checked rather than trusted: converting a region's time to
-achieved bandwidth (Table~\ref{tab:bandwidth}) has to put structurally unrelated
-regions in one band, and a region whose count is wrong lands off it.
+boundaries, one region per kernel group, rather than from a copy of it that can drift,
+and a region's name records whether its cost is $O(P)$ and Bayesian, $O(P)$ and paid by
+a deterministic trainer too, or $O(B \cdot T)$. Warm-up is discarded, $30$ steps at $B
+\leq 8$ falling to $10$ at $B = 256$, and the statistic is a median over the $40$ to
+$270$ retained steps with $p25$ and $p75$ beside it, so a throttled bimodal sample
+stays visible instead of smearing into a mean. Temperature and SM clock are probed
+every $20$ steps and printed with each measurement, the binary aborts above
+$89$\,\textdegree C, and the driver idles between points until the card is under
+$72$\,\textdegree C. A point with less than $384$\,MB of VRAM headroom is reported out
+of range rather than measured (Section~\ref{sec:limitations}). The sweep runs $B = 1$
+to $256$ at $T = 64$ held. Touch counts are cross-checked rather than trusted:
+converting a region's time to achieved bandwidth (Table~\ref{tab:bandwidth}) has to put
+structurally unrelated regions in one band, and a wrong count lands off it.
 
 \begin{table}[t]
   \centering
@@ -65,7 +64,6 @@ bins of argmax confidence \citep{guo2017calibration}, and the decomposition
   \label{eq:decomp}
 \end{equation}
 in nats, in double precision, mixing samples as probabilities and never as logits.
-Both halves of the right-hand side are computed directly rather than one from the
-other, so asserting the identity at $10^{-5}$, which the harness does, tests the
-accumulation and not the posterior. The off-distribution stream is uniform-random
-token ids from a fixed seed.
+Both halves of the right-hand side are computed directly rather than one from the other,
+so the identity, asserted at $10^{-5}$, tests the accumulation and not the posterior.
+The off-distribution stream is uniform-random token ids from a fixed seed.

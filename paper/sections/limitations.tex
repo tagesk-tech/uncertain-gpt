@@ -8,11 +8,11 @@
 \paragraph{The scale bounds the milliseconds, not the counts.}
 $11{,}061{,}531$ parameters on a $6$\,GB card, picked so all four arms fit at once.
 Touch counts do not depend on $P$, and neither does the flat numerator of
-Section~\ref{sec:cost:flat}, but every millisecond and every GB/s here belongs to
-this card. Where the network becomes token-bound does depend on the model: a larger
-one saturates the card at a smaller $B$ and reaches the $1/B$ regime earlier than
-measured here. The vocabulary of $27$ keeps the token embedding negligible, so
-nothing covers a posterior over a large embedding table.
+Section~\ref{sec:cost:flat}, but every millisecond and every GB/s here belongs to this
+card. Where the network becomes token-bound does depend on the model: a larger one
+saturates the card at a smaller $B$ and reaches the $1/B$ regime sooner. The vocabulary
+of $27$ keeps the token embedding negligible, so nothing covers a posterior over a
+large embedding table.
 
 \paragraph{The measurement is bounded by the card and by one axis.}
 The card throttles, so the two sweeps are comparable only to about $1\%$: with

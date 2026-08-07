@@ -6,10 +6,10 @@
 % it measured and what a cited work says.
 
 A step of Bayesian training on a GPU costs what its optimiser moves. Every
-parameter-sized kernel here runs at the card's memory bandwidth, so the arithmetic
-between the loads is not what is paid for, and a posterior's per-step price reduces
-to two counts: how many parameter-sized buffers the method keeps, and how many times
-a step reads or writes each. Neither count contains the batch size.
+parameter-sized kernel here runs at the card's memory bandwidth, so a posterior's
+per-step price reduces to two counts: how many parameter-sized buffers the method keeps,
+and how many times a step reads or writes each. Neither count contains the batch
+size.
 
 Four optimisation strategies are implemented over one network to make those counts
 measurable. Bayes-by-Backprop \citep{blundell2015weight}, Vadam
