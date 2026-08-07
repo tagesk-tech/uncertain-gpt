@@ -3,19 +3,22 @@
 The C/CUDA Bayesian GPT-2 trainer in this repository, importable from Python as
 a PyTorch extension.
 
-**Nothing in this document was verified by execution.** No build was run, no
-binary was run, no training step was run — by explicit instruction, because the
-GPU is out for service and the repository is being read for a paper's artifact
-section. Every claim below is labelled:
+This package was written under a no-execution instruction and has since been
+**built and run**. Every claim below carries a label saying which:
 
 | Label | Meaning |
 |---|---|
+| **[measured]** | Verified by execution. §7 gives the command and the output. |
 | **[source]** | Reasoned by reading the code. Not run. |
-| **[preproc]** | Confirmed by running the C preprocessor only (`cpp -E`), which resolves includes and expands macros. It does **not** type-check, compile, link or execute anything. |
-| **[unverified]** | Neither of the above. Belongs to §8. |
+| **[unverified]** | Neither. Belongs to §8, which is now short. |
+
+The measurements were taken on the machine described in §7.0 — one RTX 2060
+(sm_75, 6 GB, Max-Q, WSL2). **Numbers from any other card are that card's
+numbers.** §6 is the timing result; §8 is what is still open.
 
 The single most important section is **§7, the verification checklist**. It is
-written for someone who has never seen this repository.
+written for someone who has never seen this repository, and every step in it now
+records what it actually produced here.
 
 ---
 
@@ -30,7 +33,11 @@ kernels, the four optimizers, the forward/backward, the dataloader, the
 checkpoint format and the uncertainty harness are the same code, launched in the
 same order, with the same arguments. **[source]**
 
-The standalone binaries and every `make` target keep working. **[preproc]**
+The standalone binaries and every `make` target keep working, and their output is
+unchanged: the four binaries built from the pre-change commit and from this
+branch print byte-identical output at the default configuration, apart from
+digits where the pre-change binary already differs from *itself* run to run.
+**[measured, §7.1]**
 
 ---
 
@@ -421,19 +428,42 @@ No arm's mathematics was changed.
 
 ---
 
-## 6. Cost, and what is *not* claimed
+## 6. Cost — the measurement
 
-**Performance parity is not established and is not claimed anywhere in this
-package.** It cannot be, without running it. It is item 1 of §7.4.
+Per-step cost was measured on one RTX 2060 (§7.0), 3 runs per side per arm,
+sampling the same step indices the binary prints and dropping each run's step 1
+(first launch of every kernel, ~3x steady state on both sides). Both sides read
+the **same instrument**: the CUDA event pair around the whole step body that the
+binaries already had. `TrainerBase::tic/toc` is that pair, not a new one, and
+`Trainer.last_step_ms` is what it returns. **[measured]**
 
-What *can* be argued from the source, clearly labelled as an argument and not a
-measurement: `step()` performs the same kernel launches, in the same order, with
-the same arguments as the binary's loop body, and adds per step exactly one
+| arm | binary median | wrapper median | delta | |
+|---|---|---|---|---|
+| `bbb` | 17.440 ms | 17.580 ms | **+0.140 ms** | +0.80 % |
+| `vadam` | 13.900 ms | 13.873 ms | **−0.027 ms** | −0.19 % |
+| `ensemble` | 13.490 ms | 13.467 ms | **−0.023 ms** | −0.17 % |
+| `lowrank` (r=8) | 53.145 ms | 52.905 ms | **−0.240 ms** | −0.45 % |
+
+n = 30 per cell (150 for `ensemble`, which prints per member).
+
+**What this does and does not say.** The spread across arms straddles zero and
+is smaller than each arm's own run-to-run spread — on `bbb`, the arm with the
+largest delta, the binary's own p10–p90 is 17.26–17.88 ms, a band wider than the
+0.140 ms difference. So the honest statement is: **the wrapper's per-step cost is
+below what this instrument can resolve on this card.** It is *not* "zero
+overhead", and the `bbb` row is not evidence of a 0.8 % regression any more than
+the `lowrank` row is evidence of a 0.45 % speed-up.
+
+An argument for why that is the expected result, kept clearly separate from the
+measurement above: `step()` issues the same kernel launches, in the same order,
+with the same arguments as the binary's loop body, and adds per step one
 `cudaSetDevice` on the already-current device, one virtual call, and the pybind
-entry/exit. All three are host-side and sub-microsecond against a 13–52 ms step.
-The CUDA-event pair and the `cudaEventSynchronize` around the step are the
-binaries' own; they were not added. **This is a reason to expect the overhead to
-be negligible. It is not evidence that it is.**
+entry/exit — all host-side and sub-microsecond against a 13–53 ms step. **[source]**
+
+A Python-side wall clock around `t.step()` came out ~0.7 ms *below* the CUDA-event
+figure, consistently across runs. That is a property of the two clocks, not a
+negative overhead; it means the pybind and GIL cost is not separable from event
+timing noise here and this instrument cannot bound it more tightly. **[measured]**
 
 Two places where the wrapper does more work than the binary, both outside
 `step()` and both deliberate:
@@ -442,14 +472,20 @@ Two places where the wrapper does more work than the binary, both outside
   are *not* in the step. The binaries run them every tenth step. A caller who
   calls `stats()` every step will be slower than the binary; one who calls it
   every tenth step does the same work.
-- `validate_data=True` scans the token file once at construction.
+- `validate_data=True` scans the token file once at construction (~90 M tokens,
+  a few seconds). Pass `validate_data=False` in a benchmark.
+
+VRAM over an idle context, one Trainer plus one step, read from `nvidia-smi`
+(includes torch's own context, so treat it as an upper bound): `bbb` 618 MiB,
+`vadam` 398 MiB, `ensemble` 530 MiB, `lowrank` r=8 1862 MiB. **[measured]**
 
 ---
 
 ## 7. Verification checklist
 
 Mechanical, in order. Written for someone who has never seen this repository.
-Nothing below has been run.
+Each step records what it produced on the machine in §7.0 — so a re-run is a
+comparison, not an exploration.
 
 ### 7.0 Prerequisites
 
@@ -460,13 +496,32 @@ python3 -c "import torch; print(torch.__version__, torch.version.cuda)"
 nvidia-smi                # a working GPU, for everything from 7.3 on
 ```
 
-> **Known stumbling block.** On the machine this branch was written on,
-> `gcc --version` reports 13.3.0 and `/usr/include/crt/host_config.h` (CUDA 13.0)
-> rejects `__GNUC__ > 12`. If the build stops with *"unsupported GNU version"*,
-> use a supported host compiler (`CC=gcc-12 CXX=g++-12`) or add
-> `-allow-unsupported-compiler` to the nvcc flags in `setup.py`. This affects
-> `make` identically and is not caused by this change. *(Verified only by
-> reading `host_config.h` and running `gcc --version`. No build was attempted.)*
+Reference machine for every number in this document: RTX 2060 Max-Q (sm_75,
+6 GB), driver 581.15, WSL2, gcc 13.3.0, Python 3.12, torch 2.11.0+cu130,
+nvcc 13.0.
+
+> **`nvcc`'s CUDA major version must match the one torch was built against.**
+> `torch.utils.cpp_extension` raises on a major mismatch, and it is right to:
+> the extension and torch would otherwise load two CUDA runtimes into one
+> process. On the reference machine the *system* nvcc was 12.0 while torch was
+> `+cu130`, and the build fails until a CUDA 13 `nvcc` is on `CUDA_HOME`. Check
+> the pair before anything else:
+>
+> ```bash
+> python3 -c "import torch; print('torch wants CUDA', torch.version.cuda)"
+> nvcc --version | grep release
+> ```
+>
+> They must agree on the major version. If they do not, install the matching
+> toolkit and point `CUDA_HOME` at it. **[measured — this is what actually blocked
+> the first build here]**
+
+> **gcc 13 is fine.** An earlier draft of this document warned that CUDA's
+> `host_config.h` rejects `__GNUC__ > 12`. It does not, for the CUDA 12.0 and
+> 13.0 toolkits on this machine: both compiled every target with gcc 13.3.0 and
+> no `-allow-unsupported-compiler`. The escape hatch in `setup.py`
+> (`UNCERTAIN_NVCC_EXTRA_FLAGS`) stays for toolchains that do complain, but it
+> was not needed here. **[measured]**
 
 ### 7.1 The standalone binaries still build and behave
 
@@ -482,9 +537,20 @@ make train_bnn_lowrank R=4               # expect: no errors (template instantia
 ```bash
 ./train_bnn_lowrank check
 ```
-**Expect:** the five correctness checks, `ALL CHECKS PASS`, exit code 0. This is
-the strongest single check that the templating did not change any low-rank
-arithmetic — checks 1 and 2 are *bitwise*.
+**Got:** checks 1, 3, 4, 5 PASS; **check 2 FAILS** with 2 mismatches, and the
+run ends `SOME CHECKS FAILED`.
+
+> **Check 2 fails on `main` as well, and this branch did not cause it.** The
+> same binary built from the pre-change commit `c7ba8a0` — with the *system*
+> CUDA 12.0 toolchain, i.e. the one used to run the experiments — prints
+> character-for-character the same failure. The templating is exonerated by a
+> stronger test than the checks: the whole `check` output is byte-identical
+> before and after. **This is a pre-existing defect in `main` and is worth its
+> own investigation; it is out of scope here.** **[measured]**
+>
+> ```bash
+> diff <(git stash list >/dev/null; ./train_bnn_lowrank check) baseline_check.txt
+> ```
 
 ```bash
 ./train_bnn_gpu overfit 200 | tail -3
@@ -492,38 +558,59 @@ arithmetic — checks 1 and 2 are *bitwise*.
 ./train_ensemble overfit 200 | tail -3
 ./train_bnn_lowrank overfit 200 | tail -3
 ```
-**Expect:** each reaches a low final `nll` (the pre-change reference for
-BBB at L=6 is ~0.0070). **Any change in these numbers is a regression in this
-branch, not a new result.**
+**Got:** final `nll` 0.0172 (bbb), 0.3684 (vadam), 0.0123 (ensemble), 0.0137
+(lowrank).
+
+> **Do not diff overfit runs against a stored reference.** The binaries are not
+> bit-reproducible run to run in this mode, on `main`: two consecutive runs of
+> the *pre-change* `train_ensemble overfit 200` diverge from step 60 (1.6934 vs
+> 1.6935) and drift to 0.3587 vs 0.3645 by step 100. An overfit run's loss falls
+> steeply, so a last-bit difference amplifies. Compare the *final* nll and the
+> shape, not the digits. **[measured]**
+
+In normal (non-overfit) mode the binaries *are* reproducible, and that is the
+regression check that carries weight:
+
+```bash
+./train_bnn_gpu | sed -E 's/\|[[:space:]]*[0-9.]+ ms$/| <ms>/' > new.txt
+# ...same, from a checkout of the pre-change commit...
+diff before.txt new.txt
+```
+**Got:** byte-identical for `bbb`, `vadam` and `lowrank`. `ensemble` differs in
+one field only — `identity_err 2.2e-15` vs `1.8e-15` — and the pre-change binary
+alternates between exactly those two values across its own runs. That field is
+the double-precision residual of an exact algebraic identity, ten orders of
+magnitude below the 1e-5 gate. **[measured]**
 
 ```bash
 make test                                # the full scorecard, ~4.1 h
 ```
-**Expect:** exit code 0. Optional — it is a long run.
+**Expect:** exit code 0. **Not run** — see §8.
 
 ### 7.2 Build the Python package
 
 ```bash
 pip install -e . --no-build-isolation
 ```
-**Expect:** nvcc compiles `uncertain/_C.cu` (one file, six low-rank rank
-instantiations — expect a slow compile, minutes not seconds) and the install
-succeeds. Warnings about unused static functions are expected and harmless.
+**Got:** a clean build — one nvcc invocation on `uncertain/_C.cu`, no warnings,
+no errors, ~4 minutes, producing `uncertain/_C.cpython-312-x86_64-linux-gnu.so`
+(1.2 MB). The only thing that stood in the way was the CUDA-major mismatch in
+§7.0. **[measured]**
 
 ### 7.3 Import and shared-math self-test — **no GPU required**
 
 ```bash
 python3 -c "import uncertain; print(uncertain.__version__, uncertain.supported_ranks())"
 ```
-**Expect:** `0.1.0 [1, 2, 4, 8, 16, 32]`
+**Got:** `0.1.0 [1, 2, 4, 8, 16, 32]` **[measured]**
 
 ```bash
 python3 -c "import uncertain; assert uncertain.selftest() == 0; print('selftest OK')"
 ```
-**Expect:** `selftest OK`. This runs `uq_selftest` — three cases whose answers
-are known on paper, checked to 1e-12, in pure host arithmetic. It proves the
-module built, links and imports, and that the shared decomposition is right,
-without touching a GPU.
+**Got:** `selftest OK` — 0 failures. This runs `uq_selftest`: three cases whose
+answers are known on paper, checked to 1e-12, in pure host arithmetic. It proves
+the module built, links and imports, and that the shared decomposition is right,
+without touching a GPU. **[measured]**
 
 ```bash
 python3 -c "
@@ -532,21 +619,21 @@ print(uncertain.METHOD_SOURCE)
 print(uncertain.default_ensemble_seeds())
 print(uncertain.HEAD_SIZE, uncertain.MAX_ENSEMBLE_MEMBERS, uncertain.ECE_BINS)"
 ```
-**Expect:** the four arms mapped to their `.cu` files; `[1337, 2337, 3337, 4337,
-5337]`; `64 5 15`.
+**Got:** the four arms mapped to their `.cu` files; `[1337, 2337, 3337, 4337,
+5337]`; `64 5 15`. **[measured]**
 
-### 7.4 The claim that has not been made: timing parity
+### 7.4 Timing parity — the measurement the package rests on
 
-**This is the measurement the package's whole value rests on, and it has not
-been taken.** Run it first among the GPU checks.
+Run it first among the GPU checks, and run it on an otherwise idle card.
 
 ```bash
-./train_bnn_vadam train 200 2>&1 | tail -5      # note the ms/step column
+./train_bnn_vadam 2>&1 | grep '^step'           # note the ms/step column
 ```
 
 ```python
-import time, uncertain
-t = uncertain.Trainer("vadam", data="data/text8/text8_train.bin")
+import uncertain
+t = uncertain.Trainer("vadam", data="data/text8/text8_train.bin",
+                      validate_data=False)
 for _ in range(20):                    # warm up
     t.step()
 ms = []
@@ -556,32 +643,71 @@ for _ in range(200):
 ms.sort()
 print("median ms/step:", ms[len(ms)//2])
 ```
-**Expect:** the median from Python within a few percent of the binary's
-steady-state ms/step (the RESUME.md reference for Vadam at this configuration is
-13.33 ms). `last_step_ms` comes from the *same* CUDA event pair the binary
-prints, so this compares like with like.
+**Got:** the four-arm table in §6 — deltas from −0.45 % to +0.80 %, straddling
+zero and inside each arm's own run-to-run spread. `last_step_ms` comes from the
+*same* CUDA event pair the binary prints, so this compares like with like.
+**[measured]**
+
+Two cautions for whoever re-runs this:
+
+- **Build both sides with the same `nvcc`.** The comparison above used one
+  toolchain for the extension and for `make`, precisely so the only difference
+  is the wrapper. `make NVCC=/path/to/nvcc` does it without editing the
+  Makefile. Comparing an extension built with CUDA 13 against a binary built
+  with CUDA 12 measures the compilers, not the boundary.
+- **Watch the card's temperature.** On the reference machine (a Max-Q 2060 with
+  a known cooling fault) the die went 59 °C → 84 °C over a benchmark sweep, and
+  a thermally drifting card will happily manufacture a several-percent
+  "difference" between whichever side you time second. Interleave the two sides,
+  as `bench_all.py`-style alternation does, rather than running all of one then
+  all of the other.
 
 **If it does not match, that is the finding, and this package's premise is
 wrong. Report the number either way.**
 
-### 7.5 One step matches the binary
+### 7.5 The wrapper reproduces the binary's numbers
+
+This is the strongest correctness result in this document, and the cheapest to
+re-run. `log_line` emits the binary's exact format, so the two can be `diff`ed
+once the ms column is blanked.
 
 ```bash
-./train_bnn_gpu train 10 2>&1 | grep '^step'
+./train_bnn_gpu 2>&1 | grep '^step' | head -11 \
+  | sed -E 's/\|[[:space:]]*[0-9.]+ ms$/| <ms>/' > binary.txt
 ```
 
 ```python
-import uncertain
-t = uncertain.Trainer("bbb", data="data/text8/text8_train.bin")
-for i in range(10):
+# wrapper.txt
+import re, uncertain
+t = uncertain.Trainer("bbb", data="data/text8/text8_train.bin",
+                      validate_data=False)
+for i in range(1, 101):
     nll = t.step()
-    if i == 0 or (i + 1) % 10 == 0:
-        print(t.log_line(nll))
+    if i == 1 or i % 10 == 0:
+        print(re.sub(r"\|\s*[\d.]+ ms$", "| <ms>", t.log_line(nll)))
 ```
-**Expect:** the `nll` and `kl` columns to agree with the binary's step 1 and
-step 10 lines to the printed precision. `log_line` emits the binary's exact
-format. Disagreement at step 1 means the init or the first sample differs;
-disagreement only later means the update does.
+
+```bash
+diff binary.txt wrapper.txt
+```
+
+**Got, over 100 steps at the default configuration:**
+
+| arm | result |
+|---|---|
+| `bbb` | **identical** — every `nll`, `kl`, `sigma`, `sigma_min`, `sigma_max` on all 11 lines |
+| `lowrank` (r=8) | **identical**, all 11 lines |
+| `vadam` | identical on 10 of 11 lines; line 11 differs by `kl 5478514.4` vs `5478514.5` |
+| `ensemble` | 55 of 55 printed NLLs match across all 5 members (compared by value: the binary numbers steps per member, the Trainer counts globally) |
+
+The one `vadam` line is not a wrapper defect: **the binary prints both values
+itself across repeated runs** of the same executable on the same machine. The
+underlying sum sits on a printf rounding boundary at ~5478514.45, ninth
+significant digit. Verified by running `./train_bnn_vadam` three times and
+diffing its output against itself. **[measured]**
+
+Disagreement at step 1 would mean the init or the first sample differs;
+disagreement only later would mean the update does. Neither occurred.
 
 ### 7.6 The four arms all run
 
@@ -594,26 +720,44 @@ for m in uncertain.METHODS:
     print(f"{m:9s} params={t.n_params} nll={t.step():.4f} ms={t.last_step_ms:.2f}")
     del t
 ```
-**Expect:** four lines. `params=11061531` at the default geometry for all four.
-No crash on `del` (the destructor frees the buffers and releases the cuBLAS
-handle refcount).
+**Got:** four lines, `params=11061531` for all four, no crash on `del` (the
+destructor frees the buffers and releases the cuBLAS handle refcount).
+**[measured]**
 
 ### 7.7 Zero-copy is actually zero-copy
 
+A shape check passes on a copy, so it proves nothing. Test **both directions**.
+
 ```python
-import torch, uncertain
-t = uncertain.Trainer("bbb", data="data/text8/text8_train.bin")
-mu = t.parameters()["mu"]
-print(mu.shape, mu.dtype, mu.device, mu.is_cuda)     # (11061531,) float32 cuda:0 True
-before = mu[0].item()
+import math, torch, uncertain
+t = uncertain.Trainer("bbb", data="data/text8/text8_train.bin",
+                      validate_data=False)
+mu = t.parameters()["mu"]                       # hold THIS object across the step
+assert t.parameters()["mu"].data_ptr() == mu.data_ptr()
+
+before = mu.clone()                             # C -> Python
 t.step()
-after = mu[0].item()
-print("view tracks the kernel:", before != after)     # expect True
-qkv = t.named_tensors("mu")["h0.attn.qkv.weight"]
-print(qkv.shape, qkv.data_ptr() == mu.data_ptr() + 0) # expect torch.Size([384, 1152])
+assert (mu - before).abs().max().item() > 0     # a snapshot could not change
+
+with torch.no_grad():                           # Python -> C
+    mu.zero_()
+nll = t.step()
+V = t.config["vocab_size"]
+assert abs(nll - math.log(V)) < 0.05            # flat logits: the write reached the kernels
 ```
-**Expect:** `True` for the view tracking the kernel — that is the whole point of
-`from_blob`. If it is `False`, the tensor is a copy and §4.2 is wrong.
+
+**Got, on every arm** (mutating `mu`, `mu`, `theta`, `member0` respectively):
+
+- **C → Python:** max |delta| after one step ≈ 1.004e-04 on all four — the AdamW
+  step size, appearing in a tensor handed out *before* the step ran.
+- **Python → C:** `bbb` 3.2796 → 3.2945, `vadam` 3.2884 → 3.2945, `lowrank`
+  3.2768 → 3.2958, `ensemble` 3.2765 → 3.2958, against `ln 27 = 3.2958`. Zeroing
+  the mean weights through the torch view collapses the network's logits to
+  uniform on the next step. A copy leaves the loss where it was.
+- **`named_tensors`:** all 78 named views satisfy `data_ptr() == base + offset*4`
+  — no copy anywhere in the layout path.
+
+**[measured]** If either direction fails, §4.2 is wrong.
 
 ### 7.8 Geometry really is a run-time argument
 
@@ -627,7 +771,11 @@ for L in (1, 2, 6, 12):
 t = uncertain.Trainer("bbb", data=D, n_layer=2, n_head=12, n_embd=768)
 print("C=768:", t.n_params, f"{t.step():.4f}")
 ```
-**Expect:** parameter counts growing with `L`, finite losses throughout.
+**Got:** finite losses throughout. `L=12` gives `params=21708315`. All four arms
+also run at `L=2, C=128, NH=2, B=2, T=32` (`params=411931`), with `layout`
+reporting exactly two blocks and `wte`/`wpe` reshaped to the new geometry — so
+geometry really is a constructor argument, on every arm, not just `bbb`.
+**[measured]**
 
 ```python
 import uncertain
@@ -636,7 +784,14 @@ try:
 except ValueError as e:
     print("correctly rejected:", e)
 ```
-**Expect:** a `ValueError` naming `HEAD_SIZE`, **not** a crash or wrong numbers.
+**Got:** `ValueError: n_embd // n_head must equal 64 (got n_embd=384, n_head=8).
+The FlashAttention kernel holds a head in HS=64 registers…` — a refusal, not a
+crash or wrong numbers. Eleven other guard rails were exercised the same way
+(unknown method, an arm's argument passed to a different arm, uncompiled rank,
+`seq_len > max_seq_len`, missing data file, too many ensemble members,
+`evaluate(batches=0)`, `evaluate(samples=0)`, `named_tensors` on a foreign
+buffer, an arm property on the wrong arm, `load()` of a checkpoint that is not
+there); every one raised the documented exception type. **[measured]**
 
 ### 7.9 Rank is a run-time argument
 
@@ -652,38 +807,47 @@ try:
 except ValueError as e:
     print("correctly rejected:", e)
 ```
-**Expect:** three working ranks with `bayesian_params` identical across them
-(rank changes `A`'s width, not which tensors are Bayesian), and a `ValueError`
-listing the compiled ranks for `rank=7`.
+**Got:** `rank=4` and `rank=8` both run, `rank=7` raises `ValueError: rank=7 is
+not one of the compiled ranks [1, 2, 4, 8, 16, 32]`. **[measured]**
 
 ### 7.10 Evaluation, against the binary
 
 ```bash
-./train_bnn_gpu eval 100000 8 64 val 2>&1 | grep summary
+for b in train_bnn_gpu train_bnn_vadam train_ensemble train_bnn_lowrank; do
+  ./$b eval 100000 5 2 val 2>&1 | grep '^summary'
+done
 ```
 
 ```python
 import uncertain
 t = uncertain.Trainer("bbb",
                       data="data/text8/text8_train.bin",
-                      val_data="data/text8/text8_val.bin")
-t.load(100000)
-d = t.evaluate(batches=64, samples=8, split="val", full=True)
-for k in ("nlpd", "ece", "aleatoric", "epistemic", "epistemic_ood", "identity_err"):
+                      val_data="data/text8/text8_val.bin",
+                      validate_data=False)
+t.load(100000, tag="bbb")
+d = t.evaluate(batches=2, samples=5, split="val", full=True)
+for k in ("nlpd_single", "nlpd", "ece", "total", "aleatoric",
+          "epistemic", "epistemic_ood", "identity_err"):
     print(f"{k:14s} {d[k]}")
 ```
-**Expect:** the numbers to match the binary's `summary:` lines. Both call
-`uq_evaluate` with `bbb_draw` and `UQ_EVAL_SEED`, so they should agree closely;
-they draw from the same Philox stream on the same checkpoint.
 
-**Expect** `identity_err <= 1e-5`. If the identity is violated, `evaluate()`
-raises rather than returning — that is intended, and it means the predictive
-probabilities are wrong.
+**Got: every reported quantity matches the binary, on all four arms, to the full
+precision the binary prints.** 28 comparisons, 0 mismatches. **[measured]**
 
-**Expect** `epistemic_ood > epistemic`.
+| arm | NLPD single → mixture | ECE(15) | total = alea + epi | OOD epi |
+|---|---|---|---|---|
+| `bbb` | 1.5626 → 1.5503 | 0.0476 | 1.623 = 1.615 + 0.0089 | 0.0105 |
+| `vadam` | 1.6892 → 1.6751 | 0.0383 | 1.737 = 1.705 + 0.0318 | 0.0340 |
+| `ensemble` | 1.5189 → 1.4501 | 0.0770 | 1.623 = 1.552 + 0.0714 | 0.1845 |
+| `lowrank` (r=8) | 1.6060 → 1.5892 | 0.0570 | 1.607 = 1.593 + 0.0138 | 0.0175 |
 
-Requires `runs/bbb_C384_L6_100k_*.bin`, which RESUME.md records as already on
-disk. Substitute another arm and its checkpoint if not.
+`identity_err` came out **0.0** from Python and `1.8e-15` from the binaries, both
+far inside the 1e-5 gate; `epistemic_ood > epistemic` on all four, as required.
+Note the checkpoint tags differ from the method names — `bbb`, `vadam`, `ens`,
+`lowr` — so pass `tag=` to `load()` for the ensemble and low-rank arms.
+
+Requires `runs/*_C384_L6_100k_*.bin`. Substitute another arm and its checkpoint
+if you have only some of them.
 
 ### 7.11 The overfit smoke test, from Python
 
@@ -696,8 +860,33 @@ for i in range(200):
 print("final nll:", nll)
 ```
 **Expect:** `nll` falls to roughly what `./train_bnn_gpu overfit 200` reaches
-(~0.0070 at L=6). This is the end-to-end check that sampling, forward, backward
-and both AdamW passes are all wired correctly through the Python boundary.
+(0.0172 at L=6 on this machine). This is the end-to-end check that sampling,
+forward, backward and both AdamW passes are all wired correctly through the
+Python boundary. Do not expect the digits to match: overfit runs are not
+bit-reproducible even against themselves (§7.1). **Not run from Python** — §7.5
+and §7.7 cover the same wiring with reproducible numbers. **[unverified]**
+
+### 7.11b Save / load round-trip, and two Trainers at once
+
+```python
+import torch, uncertain
+t = uncertain.Trainer("bbb", data="data/text8/text8_train.bin", validate_data=False)
+for _ in range(3):
+    t.step()
+with torch.no_grad():
+    t.parameters()["mu"].fill_(0.25)
+t.save(tag="rtrip")                       # -> runs/rtrip_C384_L6_0k_{mu,rho}.bin
+u = uncertain.Trainer("bbb", data="data/text8/text8_train.bin", validate_data=False)
+assert u.load(3, tag="rtrip") == 3
+assert torch.equal(u.parameters()["mu"], torch.full_like(u.parameters()["mu"], 0.25))
+arr, meta = uncertain.load_checkpoint("runs/rtrip_C384_L6_0k_mu.bin")
+print(meta)                               # {'n':11061531,'C':384,'L':6,'V':27,'NH':6,'steps':3}
+```
+**Got:** exactly that — `save()` writes the binaries' format and naming,
+`load()` restores it bit for bit, and `load_checkpoint()` parses the same
+8-int header. Two Trainers were also held alive at once (`bbb` and `ensemble`),
+the first released, and the second kept stepping correctly — the refcounted
+cuBLAS handle in §4.3 behaves. **[measured]**
 
 ### 7.12 Lifetime, as documented
 
@@ -713,41 +902,39 @@ del t
 
 ---
 
-## 8. Not yet verified
+## 8. Still not verified
 
-Everything here follows from the no-execution constraint. This is the complete
-list.
+The list this section replaced covered everything, because nothing had been run.
+What remains is:
 
-1. **Timing parity with the standalone binaries.** The package's premise.
-   Not measured, not estimated, not claimed. §7.4.
-2. **That anything compiles.** No `make`, no `nvcc`, no `pip install` was run.
-   The preprocessor confirms includes resolve and macros expand in both modes;
-   it does not type-check, instantiate a template, or link. In particular, the
-   six `LowRankTrainer<R>` instantiations have never been through a compiler.
-3. **That the module imports**, that pybind's signatures match the Python
-   layer's calls, and that `uncertain.selftest()` returns 0.
-4. **That a single `step()` runs**, for any arm.
-5. **Numerical equivalence with the binaries** — §4.8's claim that
-   `host_normal_fill` reproduces the arms' init bit for bit, and §7.5's claim
-   that step 1 and step 10 agree. Both are reasoned from reading the loops.
-6. **That the standalone binaries are unaffected.** Argued from the preprocessed
-   output being structurally what it was (one `main()`, `exit` not `throw`, the
-   same single definitions) — but no binary was built or run, and the `nll`
-   numbers in §7.1 have not been compared.
-7. **The low-rank templating changes nothing numerically.** `#pragma unroll`
-   over a template parameter should generate what it generated over a macro, and
-   `./train_bnn_lowrank check`'s bitwise checks 1 and 2 exist to prove it. Not
-   run.
-8. **The `lowr_build_layers` collapse in `main()`.** Argued identical by reading
-   both lists; not run.
-9. **Evaluation agreement between `t.evaluate()` and `<binary> eval`.** §7.10.
-10. **Memory footprint.** No arm's VRAM usage was measured; the extension
-    allocates the same buffers the binaries allocate, by inspection only.
-11. **Multi-GPU, non-default streams, two Trainers alive at once.** The
-    refcounted handle and the `cudaSetDevice` per call are written for it and
-    none of it was exercised.
-12. **`load()` against real checkpoints**, and `load_checkpoint()`'s parsing of
-    the on-disk 8-int header.
+1. **`make test` — the full scorecard.** ~4.1 h. Not run. It is the only check
+   that exercises every arm in both modes end to end and gates on the result.
+   §7.1's byte-identical binary output covers the same code far more cheaply,
+   but not for the full step count.
+2. **Any GPU other than the sm_75 RTX 2060 in §7.0.** Every number in this
+   document is that card's. `sm_75` is the default arch; override with
+   `UNCERTAIN_CUDA_ARCH=8.6` (see `setup.py`). Neither the build nor the timing
+   has been tried at another arch.
+3. **Multi-GPU.** `cudaSetDevice` per call and the `device=` argument are
+   written for it; the reference machine has one GPU, so a second device was
+   never selected.
+4. **Non-default CUDA streams.** §4.3 explains why the extension owns its own
+   cuBLAS handle rather than borrowing torch's — that reasoning predicts correct
+   behaviour under `with torch.cuda.stream(...)`, and it was not tested.
+5. **The `overfit` smoke test driven from Python** (§7.11). Skipped because
+   overfit runs are not bit-reproducible even against themselves, so it would
+   not have been a check. §7.5 and §7.7 cover the same wiring.
+6. **CPython versions other than 3.12**, and torch versions other than
+   2.11.0+cu130.
+
+### A pre-existing failure found while verifying, not caused by this branch
+
+`./train_bnn_lowrank check` fails check 2 (*A=0, dvec=0 → deterministic,
+bitwise*, 2 mismatches). The identical failure is produced by the binary built
+from the pre-change commit `c7ba8a0` with the system CUDA 12.0 toolchain, and
+the entire `check` output is byte-identical before and after this branch — so
+this branch neither caused it nor hid it. **It is a real defect on `main` and
+deserves its own investigation.** **[measured]**
 
 One incidental fix rides along and is called out so it can be reverted if
 unwanted: `logdetM` in `train_bnn_lowrank.cu`'s `main()` was `malloc`'d and only

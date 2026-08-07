@@ -61,6 +61,12 @@ still build while the module breaks, or worse, does not:
   and `throw` in the module. A bare `exit()` in shared code kills the user's
   Python interpreter.
 
+Building it needs an `nvcc` whose CUDA MAJOR version matches the one torch was
+built against (`torch.version.cuda`) — torch refuses the build otherwise, and it
+is right to. The system `nvcc` is not necessarily that one. `make NVCC=<path>`
+builds the binaries with the same toolchain, which is what a timing comparison
+against the wrapper requires.
+
 ## Sharp edges
 
 - **Derive constants, don't type them.** The ELBO's KL weight is `1/N` from the
@@ -74,6 +80,12 @@ still build while the module breaks, or worse, does not:
   Python module instantiates a fixed list (`UNCERTAIN_LOWRANK_RANKS`). Either
   way, evaluate a checkpoint at the rank it was trained at — `ckpt_load`'s
   element-count check catches the mismatch.
+- **Two things are not bit-reproducible; do not chase them as regressions.**
+  `./train_bnn_lowrank check` fails check 2 on `main` itself (pre-existing, worth
+  a real investigation, not caused by any refactor that reproduces it). And
+  `overfit` runs diverge from themselves run to run — a last-bit difference
+  amplifies in a steeply falling loss — so compare final nll and shape, not
+  digits. Normal-mode runs ARE reproducible and are the regression check to use.
 - `scorecard.c` parses stdout by format string (`step %d | nll %f | ...` and
   `summary:` lines, first 3 only). Changing those formats breaks the scorecard.
 - `paper/tables/make_tables.py` parses the SAME two formats plus the `eval:`

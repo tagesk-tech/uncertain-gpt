@@ -63,7 +63,9 @@ Four things to know before you install:
   deliberate trade — a fast artifact for a few serious users over a portable
   slow one for many. There is no pure-PyTorch fallback path and there will not
   be one. `--no-build-isolation` is required so the build uses the torch you
-  already have.
+  already have. **Your `nvcc` must match torch's CUDA major version** — check
+  `nvcc --version` against `python3 -c "import torch; print(torch.version.cuda)"`
+  before you start, because a mismatch is what the build stops on.
 - **fp32 only.** No bf16, no fp16, no autocast, no multi-GPU. The comparison was
   run in fp32 and the kernels are written for it.
 - **`sm_75` is the default**, matching the `Makefile`. Override with
@@ -75,6 +77,13 @@ Four things to know before you install:
   on an RTX 2060 at `sm_75`, at `C=384 L=6 V=27 B=4 T=64`. A different GPU,
   a different arch flag or a different configuration will give different
   numbers. That is not a bug and please do not file it as one.
+
+Going through Python does not cost throughput: measured against the standalone
+binaries on the same card and the same toolchain, the per-step delta ranges from
+−0.45 % to +0.80 % across the four arms, straddling zero and inside each arm's
+own run-to-run spread — the wrapper's cost is below what the binaries' own CUDA
+event timer can resolve. The step-by-step numbers, and the caveats that come
+with them, are in [`SPEC.md`](SPEC.md) §6.
 
 The deterministic scaffolding (`train_gpt2.c`, the data pipeline) follows
 Karpathy's [llm.c](https://github.com/karpathy/llm.c). MIT, same as llm.c.
