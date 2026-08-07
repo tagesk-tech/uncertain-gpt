@@ -13,7 +13,9 @@ make -C paper          # regenerate tables, then build paper/main.pdf
 Needs `pdflatex` and `bibtex` (TeX Live). `latexmk` is used automatically
 if it is installed; the Makefile falls back to the classic
 pdflatex/bibtex/pdflatex/pdflatex passes if it is not. `make -C paper clean`
-removes build artefacts, `distclean` also removes the generated tables.
+removes build artefacts; `distclean` also removes the generated tables and
+figure, which are committed — `git checkout -- paper/tables/generated`
+puts them back, and regenerating them needs `runs/`.
 
 Nothing in this directory touches the GPU.
 
