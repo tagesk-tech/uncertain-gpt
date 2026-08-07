@@ -34,6 +34,12 @@ vadam: $(VADAM)
 $(VADAM): %: %.cu ../train_bnn_vadam.cu ../gpt2_kernels.cuh
 	$(NVCC) $(NVCC_FLAGS) -DNBLOCKS=6 $< -lcublas -o $@
 
+# Finite-difference check on the L>1 block loop. Uses gpt2_kernels.cuh's
+# forward/backward directly — no optimizer, no train_bnn.c — for the same
+# common.h reason as the two files above.
+block_loop: block_loop.cu ../gpt2_kernels.cuh
+	$(NVCC) $(NVCC_FLAGS) $< -lcublas -o $@
+
 clean:
-	rm -f $(KERNELS) $(VADAM) train_bnn_cpu.o
+	rm -f $(KERNELS) $(VADAM) block_loop train_bnn_cpu.o
 .PHONY: all clean vadam
