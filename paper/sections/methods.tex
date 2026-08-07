@@ -125,10 +125,10 @@ cuBLAS, so there is no GEMM of ours to fuse into, and fusing only this arm
 would make the comparison measure kernel engineering instead of posterior
 structure. Fusion, if done, belongs in every arm at once.
 
-The rank is a compile-time constant so the inner loop unrolls into registers,
-which means a binary must be built at the rank its checkpoint was trained at.
-The checkpoint loader's element-count check catches a mismatch rather than
-reading the wrong tensor.
+The rank is a compile-time parameter so the length-$r$ loops unroll into
+registers, which means a checkpoint has to be evaluated at the rank it was
+trained at. The checkpoint loader's element-count check catches a mismatch
+rather than reading the wrong tensor.
 
 \subsection{Deep ensemble (control)}
 \label{sec:m:ensemble}
