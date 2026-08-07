@@ -8,7 +8,7 @@ name: paper
 # default branch can only come from someone who already has write access.
 on:
   push:
-    branches: [main, fm/ug-paper-pdf]  # TEMPORARY: proves the run before merge
+    branches: [main]
     paths:
       - 'paper/**'
       - '.github/workflows/paper.yml'
