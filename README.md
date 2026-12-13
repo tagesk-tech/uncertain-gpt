@@ -9,6 +9,10 @@ path, the same optimizer constants and the same precision — so an arm differs
 only in what it stores and how many passes it makes over that store. You cannot
 share kernels you do not own, which is why this is from scratch.
 
+**Technical report:** [Read the four-page report](paper/main.pdf) for the
+model equations, Bayesian methods, GPU optimizations, benchmark results,
+and limitations. [LaTeX source](paper/main.tex).
+
 - `gpt2_kernels.cuh` — the network and the harnesses. Kernels, layout, forward,
   backward, data, checkpointing, region timing (`bench_*`) and the uncertainty
   evaluation (`uq_evaluate`). Shared by every arm, so a fix lands everywhere.
@@ -34,9 +38,10 @@ make test                                       # run every variant, print one t
 
 Built for an RTX 2060 (`sm_75`); override with `make ARCH=sm_XX`.
 
-`paper/` holds the write-up — the suite, and what it found using the suite:
-`make -C paper`. Its tables are generated from `runs/`, never typed. Read it
-here: [`paper/main.pdf`](paper/main.pdf) (CI-built).
+`make -C paper` builds the technical report from LaTeX. Compact tables are
+generated from the retained result fragments; the full numerical tables
+remain in `paper/tables/generated/`. GitHub Actions rebuilds the PDF when
+the report changes. See [`paper/README.md`](paper/README.md) for reproduction.
 
 ## From Python
 
@@ -97,3 +102,4 @@ with them, are in [`SPEC.md`](SPEC.md) §6.
 
 The deterministic scaffolding (`train_gpt2.c`, the data pipeline) follows
 Karpathy's [llm.c](https://github.com/karpathy/llm.c). MIT, same as llm.c.
+

@@ -1,0 +1,18 @@
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+& \multicolumn{2}{c}{Parameter work (ms)} & \multicolumn{2}{c}{Full step (ms)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & Before & After & Before & After \\
+\midrule
+BBB & 5.92 & 3.36 & 12.90 & 10.71 \\
+Vadam & 2.05 & 1.98 & 9.12 & 9.16 \\
+LowR & 39.94 & 34.48 & 48.26 & 42.66 \\
+Ens & 1.49 & 1.50 & 8.56 & 8.45 \\
+\bottomrule
+\end{tabular}
+\caption{Recorded fusion timings at $B=1$, $T=64$. BBB: Bayes by Backprop; LowR: rank-8 low-rank; Ens: one ensemble member. The ensemble code is unchanged between sweeps.}
+\label{tab:fusion}
+\end{table}

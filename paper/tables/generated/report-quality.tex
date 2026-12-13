@@ -1,0 +1,20 @@
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrr}
+\toprule
+Method & Split & $S$ & NLPD & ECE & $U_{\rm epi}$ \\
+\midrule
+BBB & val & 64 & 1.5585 & 0.0246 & 0.0108 \\
+BBB & test & 64 & 1.6513 & 0.0168 & 0.0104 \\
+Vadam & val & 64 & 1.6768 & 0.0176 & 0.0381 \\
+Vadam & test & 64 & 1.7411 & 0.0135 & 0.0364 \\
+LowR & val & 64 & 1.5816 & 0.0206 & 0.0171 \\
+LowR & test & 64 & 1.6636 & 0.0189 & 0.0169 \\
+Ens & val & 5 & 1.4708 & 0.0490 & 0.0672 \\
+Ens & test & 5 & 1.5672 & 0.0379 & 0.0674 \\
+\bottomrule
+\end{tabular}
+\caption{Mixture NLPD and epistemic uncertainty are in nats. ECE is dimensionless. Each split contains 16,384 evaluated positions. The $S$ column states the draw count; ensemble draws are trained members.}
+\label{tab:quality}
+\end{table}

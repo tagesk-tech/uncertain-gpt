@@ -12,6 +12,7 @@ PYTHON   := python3
 LATEXMK  := $(shell command -v latexmk 2>/dev/null)
 TABLEGEN := tables/make_tables.py
 FIGGEN   := tables/make_figures.py
+REPORTGEN := tables/make_report_tables.py
 TABLES   := tables/generated/tab-cost.tex \
             tables/generated/tab-quality.tex \
             tables/generated/tab-uncertainty.tex \
@@ -22,8 +23,11 @@ TABLES   := tables/generated/tab-cost.tex \
             tables/generated/tab-fusion.tex \
             tables/generated/tab-crossover.tex
 FIGURES  := tables/generated/fig-s-convergence.tex
+REPORTS  := tables/generated/report-fusion.tex \
+            tables/generated/report-quality.tex \
+            tables/generated/report-values.tex
 
-.PHONY: all pdf tables figures check clean distclean
+.PHONY: all pdf tables figures report-tables check clean distclean
 all: pdf
 
 tables:
@@ -35,6 +39,9 @@ tables:
 figures:
 	$(PYTHON) $(FIGGEN)
 
+report-tables: tables
+	$(PYTHON) $(REPORTGEN)
+
 # .PHONY tables/figures would force a rebuild anyway; these rules exist so
 # the PDF has a real dependency on the generated files.
 $(TABLES): tables
@@ -42,12 +49,14 @@ $(TABLES): tables
 $(FIGURES): figures
 	@:
 
-pdf: $(TABLES) $(FIGURES)
+$(REPORTS): report-tables
+	@:
+
+pdf: $(TABLES) $(FIGURES) $(REPORTS)
 ifdef LATEXMK
 	$(LATEXMK) -pdf -halt-on-error -interaction=nonstopmode $(DOC).tex
 else
 	pdflatex -halt-on-error -interaction=nonstopmode $(DOC).tex
-	-bibtex $(DOC)
 	pdflatex -halt-on-error -interaction=nonstopmode $(DOC).tex
 	pdflatex -halt-on-error -interaction=nonstopmode $(DOC).tex
 endif
@@ -56,6 +65,7 @@ endif
 check:
 	$(PYTHON) $(TABLEGEN) --selftest
 	$(PYTHON) $(FIGGEN) --selftest
+	$(PYTHON) $(REPORTGEN) --selftest
 
 clean:
 ifdef LATEXMK
@@ -70,3 +80,4 @@ endif
 # regenerating needs runs/ (see README.md).
 distclean: clean
 	rm -rf tables/generated
+

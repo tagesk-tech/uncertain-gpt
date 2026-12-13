@@ -1,74 +1,334 @@
-% =====================================================================
-%  uncertain-gpt — paper skeleton.
-%
-%  Every section file opens with the guiding comment for its own scope, and
-%  every number reaches the PDF through paper/tables/, never by hand.
-%  See paper/README.md.
-%
-%  This is a benchmark-suite paper. The suite is the contribution and the
-%  measurements are what it reports; a draft in which a finding has to be
-%  surprising on its own has lost the framing. Sections run: the
-%  comparability problem, the suite, the reference arms, what the suite
-%  measured, what the numbers are gated on, what they do not cover, and how
-%  to add an arm.
-%
-%  Venue swap: replace ONLY the \documentclass line below (and add the
-%  venue .sty next to this file). Nothing else in this file is
-%  class-specific; preamble.tex is deliberately class-agnostic.
-% =====================================================================
-\documentclass[11pt]{article}
-
-\input{preamble}
-
-\title{uncertain-gpt: a shared-kernel benchmark suite for\\the training cost of Bayesian deep learning}
+\documentclass[11pt,a4paper,twocolumn]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[margin=1.9cm,columnsep=0.7cm]{geometry}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage{lmodern}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{0pt}
+\setlength{\parindent}{1em}
+\setlength{\textfloatsep}{9pt}
+\setlength{\floatsep}{8pt}
+\setlength{\abovedisplayskip}{5pt}
+\setlength{\belowdisplayskip}{5pt}
+\raggedbottom
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\softplus}{\operatorname{softplus}}
+\newcommand{\LN}{\operatorname{LN}}
+\newcommand{\GELU}{\operatorname{GELU}}
+\newcommand{\softmax}{\operatorname{softmax}}
+\newcommand{\NA}{\textbf{unmeasured}}
+\input{tables/generated/report-values}
+\title{Uncertain-GPT: a shared C/CUDA implementation for\\Bayesian language-model training}
 \author{Tage Sköldefors}
-% Literal, not \today: CI pins SOURCE_DATE_EPOCH=0 so \today renders as
-% January 1, 1970 in the committed PDF. Bump this by hand when the draft moves.
-\date{August 2026}
-
+\date{Technical report}
 \begin{document}
 \maketitle
 
 \begin{abstract}
-% The suite first, then what it reported on the arms. Not a mechanism claim:
-% the instrument is the contribution and the four measurements are readings
-% off it. Every number here is a cell in a generated table or a constant from
-% the source.
-uncertain-gpt is a benchmark suite for what a Bayesian deep learning method costs to
-train. One CUDA implementation of a GPT-2 of $11{,}061{,}531$ parameters supplies the
-kernels, the forward and backward pass, the dataloader, the checkpoint format, the
-timing harness and the evaluation harness, and the AdamW constants, the batch order
-and fp32 arithmetic are shared as well, so an arm differs from every other arm only in
-what it stores and how many passes it makes over that store. A method enters as an
-update kernel and a callback returning posterior draw $s$. Bayes-by-Backprop, Vadam, a
-learned low-rank-plus-diagonal Gaussian covariance and a five-member deep ensemble are
-the reference arms, each a method from published work. Across a $256$-fold batch sweep
-at fixed sequence length, each arm's posterior work holds to within $1.5\%$ of itself
-while tokens per step go from $64$ to $16{,}384$, so its share of the step falls
-towards $1/B$ above $B \approx 16$ and more slowly below it, where the network's own
-passes are launch-bound rather than token-bound. Folding an arm's parameter-sized
-passes into one kernel cuts Bayes-by-Backprop's $O(P)$ time by $1.76\times$ and leaves
-Vadam's inside the $1\%$ band the unchanged control arm reproduces itself in, which
-Vadam's $11$ buffer touches per step against a floor of $9$ predicted before the sweep
-ran. Vadam's fitted posterior at this scale is the prior it started from, and an
-epistemic term is biased low until its sample count converges, at an $S$ that differs
-by arm.
+Uncertain-GPT compares three Bayesian learning methods and a deep-ensemble
+baseline through shared GPT-2 kernels, data handling, timing, and evaluation.
+This report describes the network, posterior parameterizations, GPU
+optimizations, and initial experiments. At batch size one, kernel fusion
+reduces Bayes by Backprop training-step time from \BBBStepBefore{} to \BBBStepAfter{}\,ms on an
+RTX 2060 Max-Q. Its targeted parameter-sized operations improve by
+$\BBBSpeedup\times$, a regional speedup rather than a whole-step speedup.
+Uncertainty diagnostics also expose prior-dominated posterior widths and
+sensitivity to sample count. These are configuration-specific measurements,
+not evidence that one Bayesian method is universally preferable.
 \end{abstract}
 
-\input{sections/introduction}
-\input{sections/related-work}
-\input{sections/suite}
-\input{sections/methods}
-\input{sections/findings}
-\input{sections/verification}
-\input{sections/limitations}
-\input{sections/adding-an-arm}
+\section{Shared implementation}
+The aim is to distinguish a method's computational requirements from
+differences between implementations. The suite supplies a common forward
+and backward pass, data loader, checkpoint format, and evaluation path.
+Each method supplies its weight sampling and update rules. Priors,
+Bayesian parameter coverage, and evaluation sample counts still differ;
+shared kernels alone do not make predictive-quality comparisons unconfounded.
 
-% The prose now cites for real, so \nocite{*} is gone. Every entry in
-% references.bib is cited from the body; `make -C paper` is clean of
-% undefined-citation warnings, and an uncited entry silently disappearing
-% from the bibliography is the thing to watch for when editing.
-\bibliographystyle{plainnat}
-\bibliography{references}
+The implementation is written in C/CUDA, with cuBLAS matrix products,
+FlashAttention-style tiled attention~\cite{dao2022}, and a CPU reference.
+The scaffolding and data pipeline follow \texttt{llm.c}~\cite{karpathy2024}.
+A Python extension exposes the same training implementation, not a
+separate Python reimplementation. Counter-based Philox randomness~\cite{salmon2011}
+allows backward kernels to regenerate forward-pass perturbations without
+storing an additional noise array.
 
+\subsection{One network architecture}
+The methods share a pre-LayerNorm GPT-2-style decoder~\cite{radford2019}.
+For input tokens $x_1,\ldots,x_T$, the initial state is token plus position
+embedding, $H_{0,t}=e(x_t)+p_t$. Block $\ell$ computes
+\begin{align}
+ U_\ell &=H_\ell+\operatorname{MHA}(\LN(H_\ell)),\label{eq:blocka}\\
+ H_{\ell+1}&=U_\ell+\operatorname{MLP}(\LN(U_\ell)),\label{eq:blockb}\\
+ \operatorname{MLP}(Z)&=\GELU(ZW_1+b_1)W_2+b_2.
+\end{align}
+For each attention head,
+\begin{equation}
+ \operatorname{Att}(Q,K,V)=
+ \softmax\!\left(\frac{QK^\top}{\sqrt{d_h}}+M\right)V,
+\end{equation}
+where $Q,K,V$ are projections of the normalized input, $d_h=64$, and
+$M$ is zero on allowed causal positions and $-\infty$ on future positions.
+The heads are concatenated and linearly projected, including a bias.
+The output probability vector is
+\begin{equation}
+ \pi_t(w)=\softmax\bigl([\LN(H_L)W_o+b_o]_t\bigr).
+\end{equation}
+Its $v$th entry is $p_w(x_{t+1}=v\mid x_{\leq t})$.
+Thus the alternatives below are different learning and uncertainty
+methods applied to the same architecture, not four different networks.
+
+\subsection{Variational objective}
+Let $\mathcal B$ contain $m=BT$ next-token prediction positions. The
+minibatch loss is a mean over tokens,
+\begin{equation}
+ \ell_{\mathcal B}(w)=-\frac1m
+ \sum_{(x,y)\in\mathcal B}\log p_w(y\mid x).
+\end{equation}
+For the learned variational distributions below, the objective is
+\begin{equation}
+ \mathcal J(\phi)=\E_{q_\phi(w)}[\ell_{\mathcal B}(w)]
+             +\frac1N\KL(q_\phi(w)\|p(w)),\label{eq:elbo}
+\end{equation}
+where $N$ is the number of training tokens. Deterministic parameters in
+the partially Bayesian method are optimized alongside $\phi$.
+
+\section{Bayesian methods}
+\subsection{Bayes by Backprop}
+Bayes by Backprop (BBB)~\cite{blundell2015} learns an independent Gaussian
+for each weight:
+\begin{align}
+ q_\phi(w)&=\prod_{i=1}^{P}\mathcal N(w_i;\mu_i,\sigma_i^2),\\
+ \sigma_i&=\softplus(\rho_i),\\
+ w_i&=\mu_i+\sigma_i\epsilon_i,
+ \qquad \epsilon_i\sim\mathcal N(0,1).
+\end{align}
+One sampled weight vector is used for the entire minibatch. For prior
+$p(w)=\mathcal N(0,\sigma_p^2I)$ with $\sigma_p=0.1$,
+\begin{equation}
+ \KL(q\|p)=\frac12\sum_i
+ \left[\frac{\mu_i^2+\sigma_i^2}{\sigma_p^2}
+       -1+2\log\frac{\sigma_p}{\sigma_i}\right].
+\end{equation}
+Writing $g_i=\partial\ell_{\mathcal B}/\partial w_i$ and
+$s(\rho)$ for the sigmoid, one-sample pathwise gradients are
+\begin{align}
+ \nabla_{\mu_i}\mathcal J
+   &\approx g_i+\frac{\mu_i}{N\sigma_p^2},\\
+ \nabla_{\rho_i}\mathcal J
+   &\approx s(\rho_i)\left[g_i\epsilon_i+
+       \frac1N\left(\frac{\sigma_i}{\sigma_p^2}
+                    -\frac1{\sigma_i}\right)\right].
+\end{align}
+Both parameter groups have Adam-style first and second moments.
+
+\subsection{Vadam}
+Vadam~\cite{khan2018} derives the scale from its optimizer state rather
+than learning $\rho$. Using pre-update state $(\mu_t,m_t,s_t)$,
+\begin{align}
+ \sigma_t&=(Ns_t+\lambda)^{-1/2},\qquad \lambda=2500,\\
+ w_t&=\mu_t+\sigma_t\odot\epsilon_t,
+       \qquad \epsilon_t\sim\mathcal N(0,I),\\
+ g_t&=\nabla_w\ell_{\mathcal B_t}(w_t),\\
+ m_{t+1}&=\beta_1m_t+(1-\beta_1)
+                 (g_t+\lambda\mu_t/N),\\
+ s_{t+1}&=\beta_2s_t+(1-\beta_2)(g_t\odot g_t),\\
+ \mu_{t+1}&=\mu_t-\alpha\,
+       \frac{\widehat m_{t+1}}{\sqrt{\widehat s_{t+1}}+\lambda/N}.
+       \label{eq:vadamupdate}
+\end{align}
+Here $\widehat m_{t+1}=m_{t+1}/(1-\beta_1^{t+1})$ and likewise for
+$\widehat s_{t+1}$. All scales, divisions, and products are elementwise.
+The sampler uses the uncorrected second moment $s_t$, as implemented;
+the prior term enters the mean update but not the raw-gradient second moment.
+
+\subsection{Low-rank plus diagonal covariance}
+For each selected weight matrix, flatten its $P_\ell$ parameters and set
+\begin{align}
+ q(w_\ell)&=\mathcal N(\mu_\ell,\Sigma_\ell),\\
+ \Sigma_\ell&=A_\ell A_\ell^\top+D_\ell,
+ \qquad D_\ell=\diag(d_\ell^2),\\
+ w_\ell&=\mu_\ell+A_\ell z_\ell+d_\ell\odot\epsilon_\ell,
+ \label{eq:lowranksample}
+\end{align}
+where $A_\ell\in\mathbb R^{P_\ell\times r}$, $r=8$,
+$d_\ell=\softplus(\rho_\ell)$, $z_\ell\sim\mathcal N(0,I_r)$, and
+$\epsilon_\ell\sim\mathcal N(0,I_{P_\ell})$ are independent.
+One $z_\ell$ is shared across the weights of that matrix, inducing
+correlations. Different matrices have independent posterior blocks.
+The full covariance is never materialized. For prior precision
+$\tau=100$, its KL term is
+\begin{align}
+ \KL_\ell=\tfrac12\bigl[&\tau(\|\mu_\ell\|^2+
+                 \operatorname{tr}\Sigma_\ell)-P_\ell\nonumber\\
+                  &-\log\det\Sigma_\ell-P_\ell\log\tau\bigr],
+                  \label{eq:lowrankkl}\\
+ \log\det\Sigma_\ell={}&\sum_i\log d_{\ell i}^2\nonumber\\
+ &+\log\det(I_r+A_\ell^\top D_\ell^{-1}A_\ell).
+\end{align}
+Equation~\eqref{eq:lowrankkl} is the normalized Gaussian KL. The current
+code's printed diagnostic uses $+P_\ell\log\tau$ instead of
+$-P_\ell\log\tau$; it therefore differs by the constant
+$P_\ell\log\tau$. For fixed prior precision this does not change the
+analytical gradients used for training, but it does change the logged KL.
+The reported implementation learns these factors under
+Eq.~\eqref{eq:elbo}; it is not SWAG's post-training covariance fit~\cite{maddox2019}.
+Only the four large matrix weights in each transformer block are Bayesian:
+10,616,832 parameters, about 96\% of the model. Other weights and biases
+remain deterministic.
+
+\subsection{Deep ensemble}
+The control consists of $E=5$ deterministic networks~\cite{laksh2017},
+trained separately from different initial seeds:
+\begin{align}
+ w^{(e)}&\leftarrow\operatorname{Train}_e(\ell),\quad e=1,\ldots,E,\\
+ \bar p(y\mid x)&=\frac1E\sum_{e=1}^{E}p_{w^{(e)}}(y\mid x).
+\end{align}
+There is no learned weight posterior. The member probabilities are
+averaged, not their logits. A single member supplies the deterministic
+timing control; full ensemble training requires five runs.
+
+\clearpage
+\section{Experiment and optimization}
+\paragraph{Setup.}
+The model has $P=11{,}061{,}531$ parameters, six blocks, six heads,
+width 384, and a 27-character vocabulary. Training uses the text8
+90M/5M/5M split, $B=4$, $T=64$, and 100,000 steps. The GPU is an
+RTX 2060 Max-Q (6\,GB, \texttt{sm\_75}), with FP32 arithmetic.
+The common optimizer constants are $\alpha=10^{-4}$,
+$(\beta_1,\beta_2)=(0.9,0.999)$ and, where used, $\varepsilon=10^{-8}$;
+there is no weight decay or schedule.
+
+\paragraph{Fusion.}
+In BBB, the unfused update path uses eight launches and 32
+parameter-sized reads/writes. The fused path uses one launch and 15.
+Intermediate gradients remain in registers rather than two full-sized
+buffers; the same kernel clears the weight gradients and emits the
+next step's weight sample. A ``read/write'' here spans a parameter
+array, not one physical memory transaction. These counts exclude the
+network's forward/backward computation.
+
+The low-rank implementation combines variance-gradient and update work
+but retains a per-layer cuBLAS operation and host Cholesky for its KL
+calculation. Vadam has fewer redundant passes to remove. Tiled attention
+avoids allocating the full attention matrix; Philox removes a stored
+per-weight perturbation array.
+
+\input{tables/generated/report-fusion}
+
+\paragraph{Timing results.}
+Table~\ref{tab:fusion} uses $B=1$, $T=64$. BBB's full step falls from
+\BBBStepBefore{} to \BBBStepAfter{}\,ms, a \BBBReduction\% reduction. Its targeted
+parameter work improves from \BBBRegionBefore{} to \BBBRegionAfter{}\,ms, or $\BBBSpeedup\times$.
+This comparison is against the suite's unfused implementation, not an
+external optimized library. Low-rank also benefits; Vadam shows no
+consistent meaningful full-step improvement. The unchanged ensemble
+provides a control for roughly 1\% measurement drift.
+
+Timings use CUDA events in the real training step, with warm-up excluded
+and medians reported. Temperature and clock monitoring and cooldowns
+limit thermal effects. In the unfused sweep, posterior-region times vary
+by at most \PosteriorSpread{} across each method's measured range: $B=1$--256 for
+BBB and Vadam, and $B=1$--128 for low-rank. At fixed $T$, network cost
+grows with $B$ while parameter work is nearly fixed, reducing its
+relative share. This does not establish scaling with model size or
+sequence length.
+
+\section{Uncertainty measurements}
+For posterior draws $w^{(1)},\ldots,w^{(S)}$, define
+$p_s=p_{w^{(s)}}(\cdot\mid x)$ and $\bar p=S^{-1}\sum_s p_s$.
+The predictive entropy decomposes as~\cite{kendall2017}
+\begin{align}
+ H[\bar p]&=U_{\mathrm{aleatoric}}+U_{\mathrm{epistemic}},\\
+ U_{\mathrm{aleatoric}}&=\frac1S\sum_s H[p_s],\\
+ U_{\mathrm{epistemic}}&=\frac1S\sum_s\KL(p_s\|\bar p).
+\end{align}
+NLPD is the mean $-\log\bar p(y\mid x)$ over evaluation positions,
+in nats. ECE compares top-choice confidence and accuracy across 15
+bins~\cite{guo2017}. More disagreement is not inherently better
+uncertainty. Table~\ref{tab:quality} retains both validation and test
+measurements, each over 16,384 positions.
+
+\input{tables/generated/report-quality}
+
+\paragraph{Vadam's width is prior-dominated.}
+For this checkpoint, 99.8\% of weight standard deviations are within
+10\% of their prior value. The means do learn. Under the sampler,
+the data contribution $Ns_i$ is small relative to $\lambda=2500$;
+a nonzero disagreement score therefore does not establish that the
+width reflects useful learned uncertainty. This is a diagnostic of
+this configuration, not a general verdict on Vadam.
+
+\paragraph{Sample count matters.}
+At $S=1$, $U_{\mathrm{epistemic}}=0$ by construction. In the recorded
+validation sweep, BBB stabilizes by $S=32$ and Vadam and low-rank by
+$S=64$, at the reported precision. The ensemble has only five
+independent members. Stability against $S$ does not establish
+calibration or correctness. The separate out-of-distribution probe
+uses uniform-random token IDs, not naturally shifted text.
+
+\section{Verification, scope, and use}
+\paragraph{Equivalence checks.}
+The original experiments compare fused kernels with the unfused
+operations they replace. BBB and Vadam match bit-for-bit on checked
+buffers; low-rank differs by at most one ULP under the stated
+magnitude/RMS normalization. Disabling multiply-add contraction makes
+all three bit-identical. A 100-step normal-mode trajectory comparison
+reproduces printed outputs. Evaluation is unchanged, although this
+alone cannot validate an altered training path. The entropy identity
+checks accumulation arithmetic, not normalization or freshness of
+input probabilities: invalid inputs can still satisfy it.
+
+\paragraph{Limits.}
+There is one training run per method, no seed sweep or quality error
+bars, and only about 28\% of an epoch is seen. Noise scales, posterior
+coverage, and sample counts confound the quality comparison; the
+results are fixed-budget observations, not a converged ranking.
+All timings concern one model and GPU. Thermal effects limit resolution.
+The low-rank $B=256$ point was excluded after abnormal near-memory-limit
+behaviour. Atomic gradient accumulation prevents general guarantees
+of bitwise reproducibility.
+
+\paragraph{Artifacts and extension.}
+The repository includes code, generators, and committed result tables;
+raw run logs and checkpoints are excluded from Git. Reproducing the
+published values requires those artifacts or new runs. This shortened
+report reuses the recorded results; no new GPU experiments were run.
+The Python interface requires compatible NVIDIA/CUDA tooling, is
+FP32 and single-GPU, and calls the same C/CUDA code. New methods
+provide update/sampling logic and a posterior-sample callback.
+\texttt{README.md}, \texttt{SPEC.md}, and
+\texttt{docs/adding-an-arm.md} document the interface and checks.
+
+\begin{thebibliography}{10}\small
+\bibitem{blundell2015} C. Blundell et al.
+\emph{Weight Uncertainty in Neural Network}. ICML, 2015.
+\bibitem{khan2018} M. E. Khan et al.
+\emph{Fast and Scalable Bayesian Deep Learning by Weight-Perturbation in Adam}. ICML, 2018.
+\bibitem{laksh2017} B. Lakshminarayanan et al.
+\emph{Simple and Scalable Predictive Uncertainty Estimation using Deep Ensembles}. NeurIPS, 2017.
+\bibitem{maddox2019} W. J. Maddox et al.
+\emph{A Simple Baseline for Bayesian Uncertainty in Deep Learning}. NeurIPS, 2019.
+\bibitem{radford2019} A. Radford et al.
+\emph{Language Models are Unsupervised Multitask Learners}. OpenAI technical report, 2019.
+\bibitem{karpathy2024} A. Karpathy.
+\emph{llm.c: LLM training in simple, raw C/CUDA}. 2024.
+\url{https://github.com/karpathy/llm.c}.
+\bibitem{dao2022} T. Dao et al.
+\emph{FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness}. NeurIPS, 2022.
+\bibitem{salmon2011} J. K. Salmon et al.
+\emph{Parallel Random Numbers: As Easy as 1, 2, 3}. SC, 2011.
+\bibitem{guo2017} C. Guo et al.
+\emph{On Calibration of Modern Neural Networks}. ICML, 2017.
+\bibitem{kendall2017} A. Kendall and Y. Gal.
+\emph{What Uncertainties Do We Need in Bayesian Deep Learning for Computer Vision?} NeurIPS, 2017.
+\end{thebibliography}
+\noindent\footnotesize Code and complete result tables:\\
+\url{https://github.com/tagesk-tech/uncertain-gpt}
 \end{document}
